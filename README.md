@@ -17,3 +17,6 @@ npx skills add WipeMyScreen/list-all-my-skills --skill list-all-my-skills --glob
 - 如果1个skill下载时会连同安装其他skill，则html里会展示主次关系，列出哪些是额外安装的。
 - 会给出每个skill的版本号，如果没有版本号显示“未声明”，也会给出skill的安装/更新日期。
 - 会给出每个skill的官方GitHub页面（如果有的话）
+
+## Skills技能手册.html 效果可参考以下截图
+<img width="1494" height="1354" alt="image" src="https://github.com/user-attachments/assets/04b13037-4669-44a7-9edd-460b43806508" />
