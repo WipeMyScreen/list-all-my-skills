@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="本机 Skills 技能手册：按用途查找主技能，查看附加技能、用途、官方来源、安装更新时间和更新方法。">
+<title>Skills 技能手册</title>
+<style>__STYLES__</style>
+</head>
+<body>
+<a href="#main" class="skip">跳到技能目录</a>
+<div class="shell">
+<aside class="sidebar">
+  <a class="wordmark" href="./__OUTPUT_NAME__" aria-label="技能手册首页">Skills 技能手册</a>
+  <div><p class="sidebar-label">按用途浏览</p><nav class="nav" id="categories" aria-label="技能用途分类"></nav></div>
+  <div class="side-bottom"><div class="side-rule"></div><p>你的本地技能目录</p><p>查用途 · 看来源 · 找更新方式</p><p id="catalogSize"></p></div>
+</aside>
+<main class="workspace" id="main">
+  <header class="topbar"><div class="breadcrumb">技能资料库</div><label class="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="search" type="search" placeholder="搜索技能名称、用途、关键词…" aria-label="搜索技能名称、用途和关键词" autocomplete="off"><button id="clearSearch" class="clear" hidden type="button">清空</button><kbd>/</kbd></label><button class="guide-toggle" id="guideToggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="guide">更新与维护说明</button></header>
+  <div class="content">
+  <div class="intro"><div><h1 id="viewTitle">全部技能</h1><p id="viewSubtitle">按名字或用途，找到适合当前任务的 skill。</p></div><div class="snapshot">目录快照<br><time datetime="2026-11-12">2026 年 11 月 12 日</time></div></div>
+  <section class="guide" id="guide" hidden role="dialog" aria-modal="false" aria-labelledby="guideTitle" tabindex="-1">
+    <div class="guide-head"><h2 id="guideTitle">更新与维护说明</h2><button type="button" class="guide-close" id="guideClose" aria-label="关闭更新与维护说明">关闭</button></div>
+    <div class="guide-body">
+    <h3>使用手册</h3><p>搜索名称、用途或关键词，例如「PPT」「微信」「Figma」。点击技能行展开详情，查看调用示例、来源依据与更新步骤。按 <kbd>/</kbd> 快速搜索，按 <kbd>Esc</kbd> 清空搜索。</p>
+    <h3>更新技能</h3>
+    <ol><li>各 skill 的更新方法，请点击对应技能查看。</li>
+    <li>在终端运行 <code>npx skills@latest check</code>，检查通过 Skills CLI 安装并登记的技能是否有更新；运行 <code>npx skills@latest update</code> 可一键更新这些技能。<a href="https://github.com/vercel-labs/skills" target="_blank" rel="noopener noreferrer">命令说明 ↗</a></li></ol>
+    <h3>备注：</h3><ol><li>这是本地目录的静态快照，页面刷新不会重新扫描磁盘或检查远端版本。</li><li>安装、删除或更新 skill 后，需要重新生成手册。生成时会运行 npx skills 检查已登记技能的新版本，绿色标记代表检查时发现有新版本。</li></ol>
+    <h3>以后新增技能，直接这样告诉我</h3>
+    <div class="codebox"><div class="code-head"><span>复制后粘贴给我即可</span><button type="button" class="copy" id="copyMaintenance">复制维护指令</button></div><pre tabindex="0"><code id="maintenancePrompt"></code></pre></div>
+    </div>
+  </section>
+  <div class="results-meta"><p id="resultCount" role="status" aria-live="polite"></p><select id="sourceFilter" class="filter" aria-label="按来源筛选"><option value="all">全部来源</option><option value="npx">通过npx skill安装</option><option value="github">有 GitHub 仓库</option><option value="bundle">技能包</option><option value="other">无公开源码仓库</option></select><div class="mode-switch" role="group" aria-label="展示模式"><button type="button" id="modeCompact" aria-pressed="false">简洁模式</button><button type="button" id="modeDetailed" aria-pressed="true">详细模式</button></div><button id="reset" class="reset" hidden>清除筛选</button></div>
+  <p class="source-note" id="updateCheckStatus" role="status"></p>
+  <div id="results" class="results"></div>
+  <footer class="footer"><p>依据本机 SKILL.md、README、安装记录与官方分发资料整理。来源不同，更新方式也不同。</p><span>离线可查 · 外链需联网</span></footer>
+</div></main></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script>
+const skills = __DATA__;
+const categories = __CATEGORIES__;
+const catalogMeta = __META__;
+const maintenancePrompt = `请使用 $list-all-my-skills 更新 ${catalogMeta.output}。\n上次扫描范围：${catalogMeta.roots.map(r=>r.path).join('；')}。请先通过对话选项让我确认沿用或重新选择范围。`;
+const byId = Object.fromEntries(skills.map(s=>[s.id,s]));
+const nameCounts = skills.reduce((counts,s)=>(counts[s.name]=(counts[s.name]||0)+1,counts),Object.create(null));
+const categoryNames = Object.fromEntries(categories.map(c=>[c[0],c[1]]));
+let category='all';
+let viewMode=new URLSearchParams(location.search).get('mode')==='compact'?'compact':'detail';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const locationLabel=s=>nameCounts[s.name]>1?`<span class="record-date path">${esc(s.path)}</span>`:'';
+const installLabel=s=>s.tracked?'npx skill':'手动安装';
+const updateBadge=s=>s.updateStatus==='available'?'<span class="update-badge"><span class="update-dot" aria-hidden="true"></span>有新版本</span>':'';
+const external=(url,label)=>`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
+function nav(){
+  $('categories').innerHTML=[['all','全部技能'],...categories].map(([id,label])=>`<button type="button" data-category="${id}" aria-current="${category===id}"><span>${label}</span><span class="count">${id==='all'?skills.length:skills.filter(s=>s.category===id).length}</span></button>`).join('');
+}
+function row(s){
+  const links=[s.repo?external(s.repo,s.repo.replace('https://github.com/','')):'',s.site?external(s.site,'官方页面'):'',s.extraLink?external(s.extraLink[1],s.extraLink[0]):''].filter(Boolean).join('');
+  return `<details class="skill" id="skill-${s.id}" name="skill-details"><summary><span class="identity"><span class="name">${esc(s.name)}${updateBadge(s)}</span><span class="short-title">${esc(s.title)}</span>${locationLabel(s)}</span><span class="summary-text">${esc(s.summary)}<span class="record-date"><span class="install-method">安装方式: ${installLabel(s)}</span>${esc(s.dateSummary)}<span class="version-label">版本：${esc(s.version||'未声明')}</span></span></span><svg class="chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></summary><div class="detail">
+  ${s.addons?.length?`<div class="bundle">${esc(s.name)} 随附技能包 · 共 ${s.addons.length+1} 项</div>`:''}
+  <div class="detail-grid"><div><h3>用途</h3><p>${esc(s.when)}</p><h3>调用举例</h3><blockquote class="example">${esc(s.example)}</blockquote><h3>使用提示</h3><p>${esc(s.notes)}</p></div><div><h3>官方来源</h3>${!s.repo?'<p><span class="no-repo">'+'未发现可确认的公开 GitHub 仓库'+'</span></p>':''}<div class="links">${links}</div><p class="source-note">${esc(s.evidence)}</p><h3>本地技能文件</h3><p class="path">${esc(s.skillFile)}</p><h3>目录入口</h3><p class="path">${(s.aliases||[s.path]).map(esc).join('<br>')}</p>${s.sourcePath?`<p class="source-note">来源内位置：<span class="path">${esc(s.sourcePath)}</span></p>`:''}</div></div>
+  ${s.addons?.length?`<section class="addons" aria-label="附加技能"><h3>附带的 ${s.addons.length} 个技能</h3><p class="source-note">以下附加技能随 ${esc(s.name)} 一起维护，不再单独展开完整详情。</p><ul>${s.addons.map(a=>`<li><code>${esc(a.name)}</code>${updateBadge(a)}：${esc(a.title)}</li>`).join('')}</ul></section>`:''}
+  <section class="update" aria-label="${esc(s.name)} 更新方式"><h3>${esc(s.updateTitle)}</h3><p>${esc(s.update)}</p>${s.command?`<div class="codebox"><div class="code-head"><span>PowerShell · 手动执行</span><button type="button" class="copy" data-copy="${s.id}" aria-label="复制 ${s.name} 的更新命令">复制命令</button></div><pre tabindex="0"><code>${esc(s.command)}</code></pre></div>`:''}<p class="evidence">${s.tracked?'本机已在 Skills CLI 安装记录中登记。':s.bundle?'本机未在 Skills CLI 安装记录中登记；按技能包方式更新。':'此项使用独立维护方式。'}</p></section></div></details>`;
+}
+const expandedAddonGroups=new Set();
+function compactRows(s){
+  const addons=[...(s.addons||[])].sort((a,b)=>a.name.localeCompare(b.name,'en'));
+  const expanded=expandedAddonGroups.has(s.id);
+  const ids=addons.map(a=>'addon-'+s.id+'-'+a.id);
+  const toggle=addons.length?`<button type="button" class="addon-toggle" data-addon-toggle="${esc(s.id)}" aria-expanded="${expanded}" aria-controls="${esc(ids.join(' '))}" aria-label="${expanded?'折叠':'展开'} ${esc(s.name)} 的 ${addons.length} 个附加技能"><svg viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M3 1 8 5 3 9Z"/></svg><span class="addon-name">${esc(s.name)}</span><span class="addon-count">附带 ${addons.length}</span></button>`:'';
+  const parent=`<tr class="${addons.length?'parent-row':'main-row'}"><th scope="row">${(addons.length?toggle:esc(s.name))+updateBadge(s)+locationLabel(s)}</th><td>${esc(s.summary)}</td></tr>`;
+  return parent+addons.map((a,i)=>`<tr id="${esc(ids[i])}" class="addon-row ${i===addons.length-1?'addon-last':''}" data-parent="${esc(s.id)}"${expanded?'':' hidden'}><th scope="row" aria-label="${esc(a.name)}，属于 ${esc(s.name)} 的附加技能">${esc(a.name)}${updateBadge(a)}</th><td>${esc(a.summary)}</td></tr>`).join('');
+}
+function render(){
+  $('results').style.minHeight='';
+  const query=$('search').value.trim().toLocaleLowerCase();
+  const terms=query.split(/\s+/).filter(Boolean);
+  const source=$('sourceFilter').value;
+  const visible=skills.filter(s=>(category==='all'||s.category===category)&&(source==='all'||source==='npx'&&(s.tracked||(s.addons||[]).some(a=>a.tracked))||source==='github'&&s.repo||source==='bundle'&&s.bundle||source==='other'&&!s.repo)&&terms.every(t=>[s.name,s.title,s.summary,s.when,s.notes,s.tags,s.path,...(s.aliases||[]),categoryNames[s.category],...(s.addons||[]).flatMap(a=>[a.name,a.title,a.summary,a.tags])].join(' ').toLocaleLowerCase().includes(t)));
+  $('viewTitle').textContent=category==='all'?'全部技能':categoryNames[category];
+  $('viewSubtitle').textContent=category==='all'?'按名字或用途，找到适合当前任务的 skill。':categories.find(c=>c[0]===category)[2]+'，点击条目查看详情。';
+  $('resultCount').textContent=`显示 ${visible.length} / ${skills.length} 个主条目 · 另含 ${catalogMeta.addonCount} 个附加技能`;
+  $('clearSearch').hidden=!query;
+  $('reset').hidden=category==='all'&&!query&&source==='all';
+  $('results').innerHTML=visible.length?(viewMode==='compact'?`<table class="compact-table" aria-label="技能名称和用途简介"><thead><tr><th scope="col">技能名称</th><th scope="col">用途简介</th></tr></thead><tbody>${[...visible].sort((a,b)=>a.name.localeCompare(b.name,'en')).map(compactRows).join('')}</tbody></table>`:categories.map(([id,label,sub])=>{
+    const group=visible.filter(s=>s.category===id);
+    return group.length?`<section class="group" aria-label="${label}"><div class="group-heading"><h2>${label} <span class="count">${group.length}</span></h2><p>${sub}</p></div>${group.map(row).join('')}</section>`:'';
+  }).join('')):`<div class="empty"><h2>${skills.length?'没有找到匹配的技能':'所选目录中没有技能'}</h2><p>${skills.length?'试试更短的关键词，或清除当前分类与来源筛选。':'请使用 list-all-my-skills 重新选择包含 SKILL.md 的目录。'}</p><button class="primary" id="emptyReset">查看全部技能</button></div>`;
+}
+function reset(){category='all';$('search').value='';$('sourceFilter').value='all';nav();render()}
+let toastTimer;
+function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;$('toast').classList.add('show');toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3500)}
+async function copy(button, text=byId[button.dataset.copy].command){
+  const originalLabel=button.textContent;
+  let ok=false;
+  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);ok=true}}catch{}
+  if(!ok){
+    const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('aria-label','待复制的更新命令');Object.assign(ta.style,{position:'fixed',top:'0',left:'-9999px'});document.body.appendChild(ta);ta.select();
+    try{ok=document.execCommand('copy')}catch{}ta.remove();button.focus();
+  }
+  if(ok){button.textContent='已复制';toast(button.id==='copyMaintenance'?'维护指令已复制，可粘贴到对话中。':'更新命令已复制；请在 PowerShell 中手动执行。');setTimeout(()=>button.textContent=originalLabel,2200)}
+  else{const code=button.closest('.codebox').querySelector('code');const range=document.createRange();range.selectNodeContents(code);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);toast('自动复制未成功，已选中内容，请按 Ctrl+C 复制。')}
+}
+$('categories').addEventListener('click',e=>{const b=e.target.closest('[data-category]');if(!b)return;category=b.dataset.category;nav();render();$('categories').querySelector(`[data-category="${category}"]`).focus()});
+$('search').addEventListener('input',render);
+$('clearSearch').addEventListener('click',()=>{$('search').value='';render();$('search').focus()});
+$('sourceFilter').addEventListener('change',render);
+$('reset').addEventListener('click',reset);
+$('results').addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(b)copy(b);if(e.target.closest('#emptyReset')){reset();$('search').focus()}});
+function positionGuide(){
+  const rect=$('guideToggle').getBoundingClientRect();
+  const width=Math.min(680,window.innerWidth-32);
+  const left=Math.max(16,Math.min(rect.right-width,window.innerWidth-width-16));
+  const top=Math.max(12,Math.min(rect.bottom+12,window.innerHeight-180));
+  Object.assign($('guide').style,{width:width+'px',left:left+'px',top:top+'px'});
+  $('guide').style.setProperty('--guide-space',Math.max(150,window.innerHeight-top-16)+'px');
+  $('guide').style.setProperty('--tip-left',Math.max(20,Math.min(width-28,rect.right-left-28))+'px');
+}
+function closeGuide(restore=true){$('guide').hidden=true;$('guideToggle').setAttribute('aria-expanded','false');if(restore)$('guideToggle').focus()}
+$('guideToggle').addEventListener('click',()=>{if(!$('guide').hidden){closeGuide();return}positionGuide();$('guide').hidden=false;$('guideToggle').setAttribute('aria-expanded','true');$('guideClose').focus()});
+$('guideClose').addEventListener('click',()=>closeGuide());
+document.addEventListener('pointerdown',e=>{if(!$('guide').hidden&&!$('guide').contains(e.target)&&!$('guideToggle').contains(e.target))closeGuide(false)});
+window.addEventListener('resize',()=>{if(!$('guide').hidden)positionGuide()});
+let guideFrame=0;
+window.addEventListener('scroll',()=>{if(!$('guide').hidden&&!guideFrame)guideFrame=requestAnimationFrame(()=>{guideFrame=0;positionGuide()})},{passive:true});
+
+$('copyMaintenance').addEventListener('click',()=>copy($('copyMaintenance'),maintenancePrompt));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('guide').hidden){e.preventDefault();closeGuide();return}const editing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);if(e.key==='/'&&!editing){e.preventDefault();$('search').focus()}if(e.key==='Escape'&&document.activeElement===$('search')){$('search').value='';render()}});
+$('maintenancePrompt').textContent=maintenancePrompt;
+const updateCount=skills.flatMap(s=>[s,...(s.addons||[])]).filter(s=>s.updateStatus==='available').length;
+const unknownCount=skills.flatMap(s=>[s,...(s.addons||[])]).filter(s=>s.tracked&&['unknown','not_checked',undefined].includes(s.updateStatus)).length;
+const lastCheck=catalogMeta.updateChecks?.map(c=>c.checkedAt).sort().at(-1);
+$('updateCheckStatus').textContent=(lastCheck?'版本检查：'+lastCheck.replace('T',' ').replace(/\+08:00$/,'')+'（北京时间）':'版本检查：尚未检查或已跳过')+' · '+updateCount+' 项有新版本'+(unknownCount?' · 版本检查未完成：'+unknownCount+' 项暂未确认':'')+'；手动安装项不自动检查。';
+$('catalogSize').textContent=`${catalogMeta.primaryCount} 个主条目 · ${catalogMeta.addonCount} 个附加技能`;
+const snapshot=document.querySelector('.snapshot time');
+snapshot.dateTime=catalogMeta.snapshotDate;snapshot.textContent=catalogMeta.snapshotDate.replaceAll('-',' / ');
+nav();render();
+
+$('results').addEventListener('click',e=>{
+  const button=e.target.closest('[data-addon-toggle]');
+  if(!button)return;
+  const key=button.dataset.addonToggle;
+  if(!byId[key]?.addons?.length)return;
+  const expanded=!expandedAddonGroups.has(key);
+  const x=window.scrollX,y=window.scrollY;
+  const results=$('results');
+  // Near the page bottom, reserve only the space needed to prevent scroll-range clamping.
+  // Change rows in place so the trigger keeps its DOM identity and screen position.
+  const floor=Math.max(0,y+window.innerHeight-(document.documentElement.scrollHeight-results.getBoundingClientRect().height));
+  results.style.minHeight=Math.max(parseFloat(results.style.minHeight)||0,Math.ceil(floor))+'px';
+  if(expanded)expandedAddonGroups.add(key);else expandedAddonGroups.delete(key);
+  for(const row of results.querySelectorAll('[data-parent]'))if(row.dataset.parent===key)row.hidden=!expanded;
+  button.setAttribute('aria-expanded',String(expanded));
+  button.setAttribute('aria-label',`${expanded?'折叠':'展开'} ${byId[key].name} 的 ${byId[key].addons.length} 个附加技能`);
+  button.focus({preventScroll:true});
+  window.scrollTo({left:x,top:y,behavior:'instant'});
+});
+function setViewMode(mode){
+  viewMode=mode;
+  document.body.classList.toggle('compact-mode',mode==='compact');
+  $('modeCompact').setAttribute('aria-pressed',String(mode==='compact'));
+  $('modeDetailed').setAttribute('aria-pressed',String(mode==='detail'));
+  closeGuide(false);
+  render();
+}
+$('modeCompact').addEventListener('click',()=>setViewMode('compact'));
+$('modeDetailed').addEventListener('click',()=>setViewMode('detail'));
+setViewMode(viewMode);
+
+</script>
+<noscript><p style="padding:24px">此技能手册需要启用 JavaScript，才能搜索、筛选并展示技能内容。</p></noscript>
+</body></html>

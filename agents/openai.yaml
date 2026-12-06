@@ -1,0 +1,4 @@
+interface:
+  display_name: "list-all-my-skills"
+  short_description: "交互选择本地技能目录，按用途分类并生成可离线搜索的双模式技能手册"
+  default_prompt: "使用 $list-all-my-skills，先让我选择技能目录，再生成或刷新 Skills技能手册.html，保持现有界面和人工记录。"

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+catalog-data.json
+maintenance-records.json
+*.data.json
+Skills技能手册.html
+备忘-*.md
+验证备忘.md
