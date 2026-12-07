@@ -61,6 +61,40 @@ class CatalogWorkflowTests(unittest.TestCase):
         self.assertTrue(all(r['version'] == '1.2.0' for r in data['skills']))
         self.assertIn('生成可查阅', data['skills'][0]['rawDescription'])
 
+    def test_default_output_is_first_scan_directory_and_reuses_its_data(self):
+        one, two = self.base / 'one', self.base / 'two'
+        self.skill(one, 'first')
+        self.skill(two, 'second')
+        data = catalog.scan([str(two), str(one)], self.project)
+        expected = catalog.canonical(two) / catalog.DEFAULT_NAME
+        self.assertEqual(data['meta']['output'], str(expected))
+        self.assertFalse(data['meta']['outputExplicit'])
+        result = catalog.render(self.curate(data), check_updates=False)
+        self.assertEqual(result['file'], str(expected))
+        self.assertTrue(expected.is_file())
+        self.assertTrue(catalog.sidecar(expected).is_file())
+        self.assertFalse((one / catalog.DEFAULT_NAME).exists())
+        self.assertFalse((self.project / catalog.DEFAULT_NAME).exists())
+        again = catalog.scan([str(two), str(one)], self.project)
+        self.assertFalse(any(row['needsReview'] for row in again['skills']))
+
+    def test_explicit_scan_output_survives_render_without_override(self):
+        root = self.base / 'skills'
+        self.skill(root, 'first')
+        data = catalog.scan([str(root)], self.project, self.output)
+        result = catalog.render(self.curate(data), check_updates=False)
+        self.assertEqual(result['file'], str(catalog.canonical(self.output)))
+        override = self.base / 'custom' / 'other.html'
+        result = catalog.render(data, override, check_updates=False)
+        self.assertEqual(result['file'], str(catalog.canonical(override)))
+        self.assertFalse((root / catalog.DEFAULT_NAME).exists())
+
+    def test_discovery_does_not_choose_working_directory_as_output(self):
+        result = catalog.discover(self.project)
+        self.assertIsNone(result['output'])
+        with self.assertRaises(ValueError):
+            catalog.resolve_output()
+
     def test_link_aliases_merge_when_available(self):
         root = self.base / 'roots'
         target = self.skill(root, 'real')
@@ -72,6 +106,7 @@ class CatalogWorkflowTests(unittest.TestCase):
         data = self.scan(root)
         self.assertEqual(len(data['skills']), 1)
         self.assertEqual(len(data['skills'][0]['aliases']), 2)
+        self.assertEqual(catalog.resolve_output(roots=[alias]), catalog.canonical(target)/catalog.DEFAULT_NAME)
 
     def test_manual_date_roundtrip_incremental_add_change_remove(self):
         root = self.base / 'skills'

@@ -58,6 +58,15 @@ def sidecar(output):
     return Path(output).with_suffix('.data.json')
 
 
+def resolve_output(output=None, roots=None):
+    if output is not None:
+        return canonical(output)
+    if not roots:
+        raise ValueError('请先选择扫描目录，或显式指定 --output。')
+    first = roots[0]
+    return canonical(first['path'] if isinstance(first, dict) else first) / DEFAULT_NAME
+
+
 def local_time(value):
     if not value:
         return ''
@@ -115,13 +124,13 @@ def metadata(text):
     return result, '' if result.get('name') and result.get('description') else '名称或描述需人工核对'
 
 
-def discover(project, output):
+def discover(project, output=None):
     home = Path.home()
     candidates = [home / tool / 'skills' for tool in TOOLS]
     if os.environ.get('CODEX_HOME'):
         candidates.append(Path(os.environ['CODEX_HOME']) / 'skills')
     candidates += [Path(project) / tool / 'skills' for tool in (*TOOLS, '.github')]
-    previous = read_json(sidecar(output)) if sidecar(output).is_file() else {}
+    previous = read_json(sidecar(output)) if output is not None and sidecar(output).is_file() else {}
     previous_roots = previous.get('meta', {}).get('roots', [])
     # Previously chosen custom directories must also be selectable on refresh.
     candidates += [Path(item['path']) for item in previous_roots]
@@ -141,7 +150,7 @@ def discover(project, output):
         except (OSError, RuntimeError) as exc:
             warnings.append(f'{entry}: {exc}')
     return dict(directories=list(options.values()), previousRoots=previous_roots,
-                output=str(canonical(output)), warnings=warnings)
+                output=str(canonical(output)) if output is not None else None, warnings=warnings)
 
 
 def selected_roots(paths, project, output):
@@ -259,7 +268,9 @@ def normalize_url(url):
     return url.removesuffix('.git') if url.startswith(('https://', 'http://')) else ''
 
 
-def scan(paths, project, output):
+def scan(paths, project, output=None):
+    explicit_output = output is not None
+    output = resolve_output(output, paths)
     roots = selected_roots(paths, project, output)
     previous = load_previous(output)
     old = {path_key(row['path']): row for row in previous.get('skills', []) if row.get('path')}
@@ -360,7 +371,7 @@ def scan(paths, project, output):
         if row.get('bundleParentId') not in ids:
             row.pop('bundleParentId', None)
         row['bundle'] = bool(row.get('bundleParentId')) or any(r.get('bundleParentId') == row['id'] for r in rows)
-    return dict(schemaVersion=1, meta=dict(output=str(canonical(output)), roots=roots,
+    return dict(schemaVersion=1, meta=dict(output=str(canonical(output)), outputExplicit=explicit_output, roots=roots,
                 categories=previous.get('meta', {}).get('categories', BASE_CATEGORIES), timezone='Asia/Shanghai'),
                 skills=rows, manualRecords=manual, warnings=warnings)
 
@@ -470,9 +481,13 @@ def check_skill_updates(data, enabled=True, retry_network=True):
     data['meta']['updateCheckEnabled'] = enabled
 
 
-def render(data, output, check_updates=True, network_retry=False):
+def render(data, output=None, check_updates=True, network_retry=False):
     if data.get('schemaVersion') != 1 or not isinstance(data.get('skills'), list):
         raise ValueError('需要 scan 生成的 schemaVersion=1 数据。')
+    explicit_output = output is not None or data['meta'].get('outputExplicit', False)
+    if output is None and explicit_output:
+        output = data['meta'].get('output')
+    output = resolve_output(output, data['meta'].get('roots'))
     rows = data['skills']
     ids = [row['id'] for row in rows]
     if len(ids) != len(set(ids)):
@@ -520,7 +535,7 @@ def render(data, output, check_updates=True, network_retry=False):
         primary.append(item)
     active = [c for c in categories if any(r['category'] == c[0] for r in primary)]
     now = datetime.now(TZ).isoformat(timespec='seconds')
-    meta = {**data['meta'], 'output': str(canonical(output)), 'totalSkills': len(rows),
+    meta = {**data['meta'], 'output': str(canonical(output)), 'outputExplicit': explicit_output, 'totalSkills': len(rows),
             'primaryCount': len(primary), 'addonCount': len(rows)-len(primary),
             'categoryCount': len(active), 'snapshotDate': now[:10], 'generatedAt': now}
     data['meta'] = meta
@@ -550,13 +565,13 @@ def main(argv=None):
     for command in ('discover', 'scan'):
         part = commands.add_parser(command)
         part.add_argument('--project', default=str(Path.cwd()), help='当前项目目录，用于发现候选技能目录')
-        part.add_argument('--output', default=str(Path.cwd() / DEFAULT_NAME), help='最终 HTML 路径，也用于定位已有数据')
+        part.add_argument('--output', help='显式指定 HTML 路径；默认在第一个实际扫描目录生成，发现阶段留空')
         if command == 'scan':
             part.add_argument('--root', action='append', required=True, help='用户选定的目录，可重复；没有隐式全部选项')
             part.add_argument('--draft', required=True, help='扫描草稿 JSON 路径；不覆盖正式页面')
     part = commands.add_parser('render')
     part.add_argument('--data', required=True, help='已整理的扫描草稿 JSON')
-    part.add_argument('--output', default=str(Path.cwd() / DEFAULT_NAME))
+    part.add_argument('--output', help='覆盖输出位置；默认沿用草稿中的显式路径，否则使用第一个实际扫描目录')
     part.add_argument('--skip-update-check', action='store_true', help='离线生成，明确跳过 npx 新版本检查')
     part.add_argument('--network-retry', action='store_true', help='宿主按权限流程切换联网环境后的最后一次检查，不再内部重试')
     args = parser.parse_args(argv)

@@ -11,11 +11,11 @@ metadata:
 
 ## 先发现，再让用户选目录
 
-1. 确定输出位置：用户指定的 HTML 路径优先，否则为调用时工作目录中的 `Skills技能手册.html`。不要把扫描目录或本技能安装目录当成默认输出目录。
+1. 默认将 `Skills技能手册.html` 和同名 `.data.json` 保存到用户选定的实际技能扫描目录，不使用 Agent 工作目录。选择多个目录或“全部目录”时，在第一个选定的实际目录生成一份合并手册；按用户选择／发现列表的原有顺序确定第一个目录。同一位置的链接入口先合并，以实际路径为准。用户明确指定 HTML 输出路径时优先使用指定路径。目录不可写时说明具体原因，再让用户选择可写位置，不静默回退到工作目录。
 2. 只发现目录，暂不读取技能内容。用实际技能安装位置替换以下 `<skill>`，路径参数保留引号：
 
    ```text
-   python "<skill>/build_catalog.py" discover --project "<当前项目目录>" --output "<HTML路径>"
+   python "<skill>/build_catalog.py" discover --project "<当前项目目录>"
    ```
 
 3. 通过当前环境的**对话内选项弹窗**请用户选择扫描范围。优先使用 `request_user_input_async`（可列出全部目录），或可用的 `request_user_input`。选项显示实际存在的目录、关联入口、是否为上次范围，并提供“全部已发现目录”；用户也可直接输入自定义路径。选项数受限时先提供“选择一个目录／全部已发现目录／自定义路径”，再分步列出目录。不把候选目录列表仅打印成普通文本来替代可用的弹窗。
@@ -29,7 +29,7 @@ metadata:
 将草稿放在临时目录。每个选定的目录各传一个 `--root`：
 
 ```text
-python "<skill>/build_catalog.py" scan --project "<当前项目目录>" --root "<选定目录>" --output "<HTML路径>" --draft "<临时目录>/catalog-draft.json"
+python "<skill>/build_catalog.py" scan --project "<当前项目目录>" --root "<选定目录>" --draft "<临时目录>/catalog-draft.json"
 ```
 
 扫描会读取本次范围，优先合并 HTML 同名 `.data.json` 中的旧资料；首次更新原有手册时按实际技能路径导入旁边 `list-all-my-skills/catalog-data.json` 和人工记录。新电脑不按同名技能套用这些本机事实。实际指向相同的技能合并所有入口；独立同名副本保留不同 `id`。
@@ -47,10 +47,12 @@ python "<skill>/build_catalog.py" scan --project "<当前项目目录>" --root "
 ## 生成与核对
 
 ```text
-python "<skill>/build_catalog.py" render --data "<临时目录>/catalog-draft.json" --output "<HTML路径>"
+python "<skill>/build_catalog.py" render --data "<临时目录>/catalog-draft.json"
 ```
 
 生成独立 HTML 及同目录的同名 `.data.json`；后者保留所有技能、选择范围和人工记录，供增量更新。重新选择范围后，页面只展示本次范围；已删除项不继续留在列表中。生成器遇到未整理项、无法读取的技能或无效归并会报错，此时修正具体资料再生成，不静默丢项或覆盖旧页面。
+
+用户显式指定输出位置时，可在 scan 或 render 命令追加 `--output "<HTML路径>"`；扫描时指定的路径会随草稿保留。目录选择前尚无默认输出位置，discover 返回 output=null 属正常情况。刷新已指定的旧手册时，可用其完整路径作为显式输出继续维护，避免意外搬动已有文件。
 
 生成时默认对本次范围内有安装记录的技能运行 `npx --yes skills@latest check`，按全局或项目安装范围分组查询，不运行 `update` 或 `add`。页面增加“通过npx skill安装”来源筛选，详细列表日期前显示“安装方式: npx skill”或“安装方式: 手动安装”；新版结果在技能名称旁显示绿色小点与“有新版本”，附加技能在自己的名称旁显示。安装方式基于 `tracked` 安装记录判定。
 
