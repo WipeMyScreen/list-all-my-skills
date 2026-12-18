@@ -19,5 +19,8 @@ npx skills add WipeMyScreen/list-all-my-skills --skill list-all-my-skills --glob
 - 会给出每个skill的官方GitHub页面（如果有的话）
 
 
-## Skills技能手册.html 效果可参考以下截图
-<img width="1494" height="1354" alt="image" src="https://github.com/user-attachments/assets/04b13037-4669-44a7-9edd-460b43806508" />
+## Skills技能手册.html 详细模式, 可参考以下截图
+<img width="2510" height="1404" alt="image" src="https://github.com/user-attachments/assets/efcb6cdb-4765-4c0e-9c5d-b8048af93d4a" />
+## Skills技能手册.html 简易模式, 可参考以下截图
+<img width="2511" height="1380" alt="image" src="https://github.com/user-attachments/assets/be009d75-eb1a-4bfd-a198-bddc154880e7" />
+
