@@ -2,7 +2,7 @@
 name: list-all-my-skills
 description: 扫描用户选定的本地技能目录，按用途分类并生成或刷新可离线打开的 Skills 技能手册 HTML。先通过对话弹窗选择目录，保留现有暖色 UI、双模式、安装方式和人工时间记录，生成时自动运行 npx skills check 并标注有新版本的技能。适用于技能清单、技能目录和技能手册维护，不负责安装或升级技能。
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # list-all-my-skills
@@ -43,6 +43,15 @@ python "<skill>/build_catalog.py" scan --project "<当前项目目录>" --root "
 - 保留事实字段 `id`、`path`、`aliases`、`root`、`contentHash`、`rawDescription`、`lockEntry` 和 `lockFile`。只在有明确证据时修正；不可通过改 id 把多个同名副本合成一个。
 
 数据格式和维护说明见 [README.md](README.md)。不要把新电脑扫描结果写回本技能附带的原有 `catalog-data.json` 或 `maintenance-records.json`；这些是保留的本机迁移资料。
+
+
+### 技能包检查（每次扫描必做）
+
+检查全部技能，包括旧手册中已整理但未归并的条目。核对 scan 输出的 bundled 和 bundleCandidates，结合本地插件清单、安装脚本、README、实际路径及更新渠道确认主入口。只读这些资料，不运行安装脚本。扫描器会在同一实际插件清单下，目录与技能名一致、插件名称匹配且只有一个公共主入口时自动归并。检查自动结果，发现冲突时纠正，手动覆盖时移除相关条目的 bundleAuto 标记。没有共同前缀的技能也要核对。
+
+- 有同包依据和明确主入口时，直接为附加项填写 bundleParentId、bundleEvidence。保留每项原始资料和人工时间。
+- 仅有共同仓库、命令、目录或名称前缀时，不能直接归并。已确认应分开展示时，在草稿顶层 bundleDecisions 中以候选 key 为键，填写非空的具体理由。证据存在歧义且无法判断时请用户确认。
+- render 会重新计算候选，遗漏判断时在写入前停止。按错误中最新的 key 补充决定后再生成。不要清空候选列表来跳过核对。成员、说明或候选信号变化后可能需要重新判断。主技能移除后附加项恢复独立展示。
 
 ## 生成与核对
 

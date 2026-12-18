@@ -232,5 +232,50 @@ class CatalogWorkflowTests(unittest.TestCase):
         self.assertEqual(data['skills'][0]['updateStatus'],'unknown')
 
 
+    def test_plugin_auto_bundle_roundtrip_and_missing_parent(self):
+        root = self.base / 'package' / 'skills'
+        catalog.write_json(root.parent / '.claude-plugin/plugin.json', {'name':'atlas-tools'})
+        main = self.skill(root, 'atlas')
+        self.skill(root, 'atlas-read')
+        self.skill(root, 'atlas-write')
+        data = self.curate(self.scan(root))
+        self.assertEqual(data['bundleCandidates'], [])
+        self.assertEqual(catalog.render(data, self.output, check_updates=False)['addons'], 2)
+        again = self.scan(root)
+        self.assertEqual(sum(bool(r.get('bundleParentId')) for r in again['skills']), 2)
+        (main / 'SKILL.md').unlink()
+        self.assertFalse(any(r.get('bundleParentId') for r in self.scan(root)['skills']))
+
+    def test_prefix_needs_decision_before_write_and_decision_expires(self):
+        root = self.base / 'skills'
+        self.skill(root, 'alpha')
+        other = self.skill(root, 'alpha-review')
+        data = self.curate(self.scan(root))
+        key = data['bundleCandidates'][0]['key']
+        data['bundleCandidates'].clear()
+        with self.assertRaisesRegex(ValueError, 'bundleDecisions'):
+            catalog.render(data, self.output, check_updates=False)
+        self.assertFalse(self.output.exists())
+        data['bundleDecisions'][key] = '独立安装，只有名称相似'
+        self.assertEqual(catalog.render(data, self.output, check_updates=False)['primary'], 2)
+        self.assertFalse(self.scan(root)['bundleCandidates'])
+        with (other / 'SKILL.md').open('a', encoding='utf8') as f:
+            f.write('changed')
+        self.assertTrue(self.scan(root)['bundleCandidates'])
+
+    def test_repo_alone_and_separate_roots(self):
+        first, second = self.base / 'a', self.base / 'b'
+        self.skill(first, 'atlas')
+        self.skill(second, 'atlas-chat')
+        self.assertFalse(self.scan(first, second)['bundleCandidates'])
+        self.skill(first, 'editor')
+        data = self.curate(self.scan(first))
+        for r in data['skills']:
+            r['repo'] = 'https://example.org/tools'
+        with self.assertRaisesRegex(ValueError, 'bundleDecisions'):
+            catalog.render(data, self.output, check_updates=False)
+        self.assertFalse(any(r.get('bundleParentId') for r in data['skills']))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

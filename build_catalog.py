@@ -29,7 +29,7 @@ BASE_CATEGORIES = [
 ]
 EDITORIAL = ('title', 'summary', 'when', 'example', 'notes', 'tags', 'category',
              'repo', 'site', 'extraLink', 'evidence', 'sourceLabel', 'sourcePath',
-             'updateTitle', 'update', 'command', 'bundleParentId', 'bundleEvidence')
+             'updateTitle', 'update', 'command', 'bundleParentId', 'bundleEvidence', 'bundleAuto')
 
 
 def read_json(path):
@@ -268,6 +268,97 @@ def normalize_url(url):
     return url.removesuffix('.git') if url.startswith(('https://', 'http://')) else ''
 
 
+def bundle_candidates(rows, decisions, *, auto=False):
+    """Group by evidence within one scan root. Never execute installer code."""
+    groups = {}
+    for row in rows:
+        directory = Path(row['path'])
+        root = Path(row['root'])
+        def add(kind, value):
+            if value:
+                groups.setdefault((str(root), kind, str(value)), []).append(row)
+
+        add('仓库', row.get('repo', '').rstrip('/').removesuffix('.git'))
+        add('更新命令', row.get('command', '').strip())
+        name = row['name']
+        add('名称前缀', name)
+        for match in re.finditer('-', name):
+            add('名称前缀', name[:match.start()])
+        container = directory.parent
+        if container != root:
+            add('共同目录', container)
+        # Inspect only the immediate package and its owner, never the user's home.
+        owners = [container, container.parent] if container != root else []
+        if container.name == 'skills' and container.parent.name not in TOOLS:
+            owner = container.parent
+            for config in ('.claude-plugin/plugin.json', '.codex-plugin/plugin.json'):
+                manifest = owner / config
+                if manifest.is_file():
+                    add('插件清单', manifest)
+                    break
+        for owner in owners:
+            if owner in (root, root.parent, Path.home(), Path(owner.anchor)):
+                continue
+            if (owner / '.git').exists():
+                add('本地仓库', owner)
+            for script in ('install.ps1', 'install.sh'):
+                if (owner / script).is_file():
+                    add('安装脚本', owner / script)
+
+    candidates = {}
+    for (_, kind, value), members in groups.items():
+        if len(members) < 2:
+            continue
+        if kind == '名称前缀' and not any(r['name'] == value for r in members):
+            continue
+        key = tuple(sorted(r['id'] for r in members))
+        group = candidates.setdefault(key, dict(members=[dict(id=r['id'], name=r['name']) for r in members],
+                                                signals={}))
+        group['signals'][kind] = value
+
+    by_id = {r['id']: r for r in rows}
+    pending = []
+    for ids, group in candidates.items():
+        members = [by_id[i] for i in ids]
+        signals = group['signals']
+        facts = [(r['id'], r['contentHash']) for r in members]
+        group['key'] = hashlib.sha256(json.dumps([facts, signals], sort_keys=True).encode()).hexdigest()[:20]
+        manifest = signals.get('插件清单')
+        if isinstance(decisions.get(group['key']), str) and decisions[group['key']].strip():
+            continue
+        if auto and manifest and not any(r.get('bundleParentId') for r in members):
+            try:
+                info = read_json(manifest)
+            except (OSError, ValueError):
+                info = {}
+            plugin = info.get('name') if isinstance(info, dict) else None
+            names = {r['name'] for r in members}
+            main = [n for n in names if all(x == n or x.startswith(n + '-') for x in names)]
+            if (len(names) == len(ids) and len(main) == 1 and isinstance(plugin, str)
+                    and (plugin == main[0] or plugin.startswith(main[0] + '-'))
+                    and all(Path(r['path']).name == r['name'] for r in members)
+                    and not any(r.get('bundleParentId') in ids for r in rows)):
+                parent = next(r for r in members if r['name'] == main[0])
+                for r in members:
+                    if r is not parent:
+                        r.update(bundleParentId=parent['id'], bundleAuto=True,
+                                 bundleEvidence=f"同一插件清单 {manifest}，唯一公共入口 {main[0]}。")
+    for ids, group in candidates.items():
+        members = [by_id[i] for i in ids]
+        if len({r.get('bundleParentId') or r['id'] for r in members}) == 1:
+            continue
+        pending.append(group)
+    return pending
+
+
+def review_bundles(data, *, auto=False):
+    decisions = data.get('bundleDecisions', {})
+    candidates = bundle_candidates(data['skills'], decisions, auto=auto)
+    data['bundleDecisions'] = {g['key']: decisions[g['key']] for g in candidates
+                               if isinstance(decisions.get(g['key']), str) and decisions[g['key']].strip()}
+    data['bundleCandidates'] = [g for g in candidates if g['key'] not in data['bundleDecisions']]
+
+
 def scan(paths, project, output=None):
     explicit_output = output is not None
     output = resolve_output(output, paths)
@@ -368,12 +459,16 @@ def scan(paths, project, output=None):
     rows = list(entries.values())
     ids = {r['id'] for r in rows}
     for row in rows:
-        if row.get('bundleParentId') not in ids:
+        if row.pop('bundleAuto', False) or row.get('bundleParentId') not in ids:
             row.pop('bundleParentId', None)
+            row.pop('bundleEvidence', None)
+    data = dict(skills=rows, bundleDecisions=previous.get('bundleDecisions', {}))
+    review_bundles(data, auto=True)
+    for row in rows:
         row['bundle'] = bool(row.get('bundleParentId')) or any(r.get('bundleParentId') == row['id'] for r in rows)
     return dict(schemaVersion=1, meta=dict(output=str(canonical(output)), outputExplicit=explicit_output, roots=roots,
                 categories=previous.get('meta', {}).get('categories', BASE_CATEGORIES), timezone='Asia/Shanghai'),
-                skills=rows, manualRecords=manual, warnings=warnings)
+                **data, manualRecords=manual, warnings=warnings)
 
 
 def safe_json(value):
@@ -497,7 +592,7 @@ def render(data, output=None, check_updates=True, network_retry=False):
             raise ValueError(f"请先整理技能资料并设置 curated=true、needsReview=false：{row['name']} ({row['path']})")
         if row.get('bundleParentId'):
             parent = next((r for r in rows if r['id'] == row['bundleParentId']), None)
-            if parent is None or parent is row or parent.get('bundleParentId') or not row.get('bundleEvidence'):
+            if parent is None or parent is row or parent.get('bundleParentId') or not (row.get('bundleEvidence') or '').strip():
                 raise ValueError(f"技能包归并需要独立主条目和依据：{row['name']}")
         for field in ('name', 'title', 'summary', 'when', 'example', 'category'):
             if not isinstance(row.get(field), str) or not row[field].strip():
@@ -516,6 +611,10 @@ def render(data, output=None, check_updates=True, network_retry=False):
             if confirmed.get('updateCommands'):
                 row['command'] = '\n'.join(confirmed['updateCommands'])
         row['bundle'] = bool(row.get('bundleParentId')) or any(r.get('bundleParentId') == row['id'] for r in rows)
+    review_bundles(data)
+    if data['bundleCandidates']:
+        raise ValueError('请核实技能包，设置归并关系或在 bundleDecisions 中记录独立展示依据：'
+                         + safe_json(data['bundleCandidates']))
     categories = data['meta'].get('categories', BASE_CATEGORIES)
     category_ids = [c[0] for c in categories]
     if len(category_ids) != len(set(category_ids)) or 'all' in category_ids:
@@ -582,6 +681,8 @@ def main(argv=None):
             data = scan(args.root, args.project, args.output)
             write_json(args.draft, data)
             result = dict(draft=str(canonical(args.draft)), skills=len(data['skills']),
+                          bundleCandidates=data['bundleCandidates'],
+                          bundled=[r['name'] for r in data['skills'] if r.get('bundleParentId')],
                           needsReview=[dict(id=r['id'], name=r['name'], path=r['path'], reason=r['reviewReason'])
                                        for r in data['skills'] if r['needsReview']], warnings=data['warnings'])
         else:
