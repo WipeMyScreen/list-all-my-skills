@@ -168,8 +168,11 @@ def selected_roots(paths, project, output):
     return list(roots.values())
 
 
+NESTED_DIRS = ('skills', 'subskills')
+
+
 def find_skills(root, warnings):
-    """Follow skill links, stop inside each skill, and skip hidden/cache trees."""
+    """Enter only dedicated child collections once a skill has been found."""
     def walk(directory, relative, ancestors=frozenset()):
         try:
             key = path_key(directory)
@@ -178,6 +181,10 @@ def find_skills(root, warnings):
             # Yield linked aliases too; the caller merges their physical identities.
             if (directory / 'SKILL.md').is_file():
                 yield directory, relative
+                for name in NESTED_DIRS:
+                    child = directory / name
+                    if child.is_dir():
+                        yield from walk(child, relative / name, ancestors | {key})
                 return
             for child in sorted(directory.iterdir(), key=lambda p: p.name.casefold()):
                 if child.name.startswith('.') or child.name in ('node_modules', '__pycache__', 'cache', 'dist', 'output'):
@@ -268,6 +275,29 @@ def normalize_url(url):
     return url.removesuffix('.git') if url.startswith(('https://', 'http://')) else ''
 
 
+def bundle_nested(rows):
+    """Use physical containment, never a link's display path, to establish ownership."""
+    by_path = {Path(r['path']): r for r in rows}
+    by_id = {r['id']: r for r in rows}
+    manual_parents = {r.get('bundleParentId') for r in rows}
+    for path in sorted(by_path, key=lambda p: len(p.parts)):
+        row = by_path[path]
+        if row.get('bundleParentId') or row['id'] in manual_parents:
+            continue
+        for directory in path.parents:
+            owner = by_path.get(directory)
+            if not owner:
+                continue
+            relative = path.relative_to(directory)
+            if owner['root'] != row['root'] or relative.parts[0] not in NESTED_DIRS:
+                break
+            # The handbook has one disclosure level. Keep deeper entries visible there.
+            parent = by_id.get(owner.get('bundleParentId'), owner)
+            row.update(bundleParentId=parent['id'], bundleAuto=True,
+                       bundleEvidence=f"随 {owner['name']} 安装，位于其 {relative.as_posix()} 目录。")
+            break
+
+
 def bundle_candidates(rows, decisions, *, auto=False):
     """Group by evidence within one scan root. Never execute installer code."""
     groups = {}
@@ -326,7 +356,8 @@ def bundle_candidates(rows, decisions, *, auto=False):
         manifest = signals.get('插件清单')
         if isinstance(decisions.get(group['key']), str) and decisions[group['key']].strip():
             continue
-        if auto and manifest and not any(r.get('bundleParentId') for r in members):
+        if (auto and manifest and not any(r.get('bundleParentId') for r in members)
+                and not (Path(manifest).parent.parent / 'SKILL.md').is_file()):
             try:
                 info = read_json(manifest)
             except (OSError, ValueError):
@@ -343,6 +374,8 @@ def bundle_candidates(rows, decisions, *, auto=False):
                     if r is not parent:
                         r.update(bundleParentId=parent['id'], bundleAuto=True,
                                  bundleEvidence=f"同一插件清单 {manifest}，唯一公共入口 {main[0]}。")
+    if auto:
+        bundle_nested(rows)
     for ids, group in candidates.items():
         members = [by_id[i] for i in ids]
         if len({r.get('bundleParentId') or r['id'] for r in members}) == 1:

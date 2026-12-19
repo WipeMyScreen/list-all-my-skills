@@ -277,5 +277,65 @@ class CatalogWorkflowTests(unittest.TestCase):
         self.assertFalse(any(r.get('bundleParentId') for r in data['skills']))
 
 
+    def test_nested_collections_and_roundtrip(self):
+        root = self.base / 'roots'
+        main = self.skill(root, 'kit')
+        child = self.skill(main / 'skills', 'brush')
+        self.skill(child / 'subskills', 'ink')
+        self.skill(main / 'subskills' / 'group', 'palette')
+        for skip in ('examples', 'docs', 'skills/cache', 'subskills/.hidden', 'skills/node_modules'):
+            self.skill(main / skip, 'ignored')
+        data = self.curate(self.scan(root))
+        rows = {r['name']: r for r in data['skills']}
+        self.assertEqual(set(rows), {'kit', 'brush', 'ink', 'palette'})
+        for name in ('brush', 'ink', 'palette'):
+            self.assertEqual(rows[name]['bundleParentId'], rows['kit']['id'])
+            self.assertTrue(rows[name]['bundleEvidence'])
+        self.assertEqual(catalog.render(data, self.output, check_updates=False)['addons'], 3)
+        (child / 'subskills/ink/SKILL.md').unlink()
+        again = self.scan(root)
+        self.assertEqual(len(again['skills']), 3)
+        self.assertEqual(sum(bool(r.get('bundleParentId')) for r in again['skills']), 2)
+        self.assertFalse(any(r['needsReview'] for r in again['skills']))
+
+    def test_nested_in_plugin_member(self):
+        root = self.base / 'package' / 'skills'
+        catalog.write_json(root.parent / '.claude-plugin/plugin.json', {'name': 'atlas-tools'})
+        main = self.skill(root, 'atlas')
+        addon = self.skill(root, 'atlas-read')
+        self.skill(addon / 'subskills', 'helper')
+        data = self.curate(self.scan(root))
+        for row in data['skills']:
+            if row['name'] != 'atlas':
+                self.assertEqual(row['bundleParentId'], catalog.skill_id(main))
+        self.assertEqual(catalog.render(data, self.output, check_updates=False)['primary'], 1)
+
+    def test_nested_duplicate_names_are_local(self):
+        root = self.base / 'roots'
+        for name in ('first', 'second'):
+            self.skill(self.skill(root, name) / 'skills', 'shared')
+        rows = self.scan(root)['skills']
+        self.assertEqual(len({r['id'] for r in rows}), 4)
+        for r in rows:
+            if r['name'] == 'shared':
+                self.assertEqual(r['bundleParentId'], catalog.skill_id(Path(r['path']).parent.parent))
+
+    def test_nested_cycle_and_external_alias(self):
+        root = self.base / 'roots'
+        parent = self.skill(root, 'kit')
+        nested = parent / 'subskills'
+        nested.mkdir()
+        target = self.skill(root, 'standalone')
+        try:
+            (nested / 'loop').symlink_to(parent, target_is_directory=True)
+            (nested / 'alias').symlink_to(target, target_is_directory=True)
+        except OSError:
+            self.skipTest('无法创建测试软链接')
+        rows = self.scan(root)['skills']
+        self.assertEqual(len(rows), 2)
+        self.assertFalse(any(r.get('bundleParentId') for r in rows))
+        self.assertEqual(len(next(r for r in rows if r['name'] == 'standalone')['aliases']), 2)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
